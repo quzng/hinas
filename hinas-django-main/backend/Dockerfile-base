@@ -1,0 +1,16 @@
+FROM python:3.9-slim-buster
+
+RUN apt-get update && \
+    apt-get install -y procps gcc libcurl4-openssl-dev libssl-dev supervisor nginx && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir --upgrade pip
+RUN useradd hinas -m -u 1000
+USER 1000
+RUN mkdir -p /home/hinas/backend
+RUN mkdir -p /home/hinas/backend/hinas_data
+RUN mkdir -p /home/hinas/backend/_media
+WORKDIR /home/hinas/backend
+COPY requirements.txt .
+RUN pip install --default-timeout=120 --user --no-cache-dir -r requirements.txt
+ENV PATH="/home/hinas/.local/bin:$PATH"

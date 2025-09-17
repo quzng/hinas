@@ -1,0 +1,243 @@
+networks:
+  hinas:
+
+
+volumes:
+  postgres_data:
+  original_data:
+  file_public:
+
+
+services:
+  backend-base:
+    build:
+      context: ./hinas-django-main/backend
+      dockerfile: Dockerfile-base
+    image: backend-base:latest
+
+  web-backend:
+    build:
+      context: ./hinas-django-main/backend
+    command:
+      - /bin/sh
+      - -c
+      - |
+        ./wait-for-it.sh postgres:5432 -s -t 100
+        python manage.py migrate
+        gunicorn
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DB_NAME: hinas
+      DB_USER: hinas
+      DB_PASSWORD: hinas123!!
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+      POLLER_HOST: poller
+      POLLER_PORT: 9001
+      HICONIS_HOST: hiconis
+      HICONIS_PORT: 503
+    volumes:
+      - file_public:/home/hinas/backend/_media
+    networks:
+      - hinas
+    ports:
+      - 8080:8080
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: 5
+    depends_on:
+      - backend-base
+      - postgres
+      - redis
+
+  websocket-backend:
+    build:
+      context: ./hinas-django-main/backend
+    command:
+      - /bin/sh
+      - -c
+      - |
+        ./wait-for-it.sh postgres:5432 -s -t 100
+        daphne -b 0.0.0.0 -p 8081 config.asgi:application
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DB_NAME: hinas
+      DB_USER: hinas
+      DB_PASSWORD: hinas123!!
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+    networks:
+      - hinas
+    ports:
+      - 8081:8081
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: 5
+    depends_on:
+      - backend-base
+      - postgres
+      - redis
+
+  postgres:
+    image: postgres:12.14
+    environment:
+      POSTGRES_DB: hinas
+      POSTGRES_USER: hinas
+      POSTGRES_PASSWORD: hinas123!!
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - hinas
+    ports:
+      - 5432:5432
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: 5
+
+  redis:
+    image: redis:6
+    networks:
+      - hinas
+    ports:
+      - 6379:6379
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: 5
+
+  redis-external:
+    image: redis:6
+    networks:
+      - hinas
+    ports:
+      - 6380:6379
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: 5
+
+  ai-server:
+    build:
+      context: ./hinas-django-main/backend
+    command:
+      - /bin/sh
+      - -c
+      - |
+        ./wait-for-it.sh postgres:5432 -s -t 100
+        ./wait-for-it.sh web-backend:8080 -s -t 100
+        python ai_server.py
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DB_NAME: hinas
+      DB_USER: hinas
+      DB_PASSWORD: hinas123!!
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+      WEB_BACKEND_HOST: web-backend
+      WEB_BACKEND_PORT: 8080
+      GE: GE1
+    networks:
+      - hinas
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: 5
+    depends_on:
+      - backend-base
+
+  nginx-file-server:
+    build:
+      context: ./hinas-django-main/backend
+      dockerfile: Dockerfile-nginx
+    networks:
+      - hinas
+    restart: always
+    ports:
+      - ${hinas_FILE_PORT:-8888}:80
+    volumes:
+      - type: volume
+        source: file_public
+        target: /usr/share/nginx/html
+        read_only: true
+        volume:
+          nocopy: true
+    depends_on:
+      - backend-base
+
+
+  celery:
+    build:
+      context: ./hinas-django-main/backend
+    command:
+      - /bin/sh
+      - -c
+      - |
+        ./wait-for-it.sh postgres:5432 -s -t 100
+        celery -A config.tasks worker --concurrency 2
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DB_NAME: hinas
+      DB_USER: hinas
+      DB_PASSWORD: hinas123!!
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+    networks:
+      - hinas
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: 5
+    depends_on:
+      - backend-base
+      - postgres
+
+  celerybeat:
+    build:
+      context: ./hinas-django-main/backend
+    command:
+      - /bin/sh
+      - -c
+      - |
+        ./wait-for-it.sh postgres:5432 -s -t 100
+        celery -A config.tasks beat
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DB_NAME: hinas
+      DB_USER: hinas
+      DB_PASSWORD: hinas123!!
+      DB_HOST: postgres
+      DB_PORT: 5432
+      REDIS_HOST: redis
+    networks:
+      - hinas
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: 5
+    depends_on:
+      - backend-base
+      - postgres
